@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { API_BASE_URL } from '../api/config';
+import { songCache, streamUrl } from '../api/songCache';
 import { useMusic, type QueueItem } from '../context/musicContext';
 import { QueuePanel } from './QueuePanel';
 import { NowPlaying } from './NowPlaying';
@@ -21,8 +21,6 @@ import {
 interface MusicPlayerProps {
   compact: boolean;
 }
-
-const streamUrl = (songId: string) => `${API_BASE_URL}/songs/${encodeURIComponent(songId)}/stream`;
 
 // Un solo elemento audio per tutta l'app, fuori da React: non viene mai rimontato, così iOS
 // permette di cambiare brano a schermo bloccato / da Dynamic Island.
@@ -49,9 +47,15 @@ const fetchBlob = async (songId: string) => {
   const controller = new AbortController();
   inFlight.set(songId, controller);
   try {
-    const response = await fetch(streamUrl(songId), { signal: controller.signal });
-    if (!response.ok) return;
-    const blob = await response.blob();
+    // Prima la cache su disco, poi la rete (e salva il risultato per le prossime volte)
+    let blob = await songCache.get(songId);
+    if (!blob) {
+      const response = await fetch(streamUrl(songId), { signal: controller.signal });
+      if (!response.ok) return;
+      const copy = response.clone();
+      blob = await response.blob();
+      void songCache.put(songId, copy);
+    }
     if (inFlight.get(songId) !== controller) return; // annullato nel frattempo
     blobUrls.set(songId, URL.createObjectURL(blob));
   } catch {
@@ -86,6 +90,20 @@ const loadItem = (item: QueueItem) => {
   }
   player.src = cached ?? streamUrl(songId);
   void player.play().catch(() => undefined);
+  if (!cached) {
+    // Brano non in memoria ma magari già su disco: passa alla copia locale mantenendo la posizione
+    void songCache.get(songId).then((blob) => {
+      if (!blob || currentSongId !== songId || player.dataset.uid !== String(item.uid)) return;
+      if (blobUrls.has(songId)) return;
+      const url = URL.createObjectURL(blob);
+      blobUrls.set(songId, url);
+      const at = player.currentTime;
+      const wasPlaying = !player.paused;
+      player.src = url;
+      player.currentTime = at;
+      if (wasPlaying) void player.play().catch(() => undefined);
+    });
+  }
 };
 
 const unload = () => {
@@ -164,7 +182,8 @@ export const MusicPlayer = ({ compact }: MusicPlayerProps) => {
       setTime(player.currentTime);
       if (player.currentTime > PREFETCH_AFTER_SECONDS && prefetchedKey !== prefetchKey) {
         prefetchedKey = prefetchKey;
-        void prefetch(upcomingIds);
+        // il brano in ascolto va per ultimo: entra nella cache dopo i successivi
+        void prefetch(item ? [...upcomingIds, item.song.id] : upcomingIds);
       }
       if ('mediaSession' in navigator && Number.isFinite(player.duration) && player.duration > 0) {
         try {

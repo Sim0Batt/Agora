@@ -1,4 +1,5 @@
 import { apiClient } from './client';
+import { songCache } from './songCache';
 import type { Playlist, SearchSong, Song } from '../types/models';
 
 export const musicApi = {
@@ -47,6 +48,7 @@ export const musicApi = {
     },
     deleteSong: async (songId: string): Promise<void> => {
         await apiClient.delete(`/song/${songId}`);
+        await songCache.remove(songId);
     },
     removeSongFromPlaylist: async (playlistId: string, songId: string): Promise<void> => {
         await apiClient.delete(`/playlist/${playlistId}/${songId}`);
