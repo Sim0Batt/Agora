@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { API_BASE_URL } from '../api/config';
 import { useMusic, type QueueItem } from '../context/musicContext';
@@ -28,10 +29,62 @@ const streamUrl = (songId: string) => `${API_BASE_URL}/songs/${encodeURIComponen
 const player = new Audio();
 player.preload = 'auto';
 
+// Prefetch: le prossime tracce vengono scaricate in Blob (finestra scorrevole, per non saturare la RAM)
+// così allo skip partono subito, senza dipendere dalla rete (anche a schermo bloccato).
+const PREFETCH_AHEAD = 3;
+const PREFETCH_AFTER_SECONDS = 3;
+const blobUrls = new Map<string, string>(); // songId -> object URL
+const inFlight = new Map<string, AbortController>();
+let currentSongId: string | null = null;
+
+const dropBlob = (songId: string) => {
+  inFlight.get(songId)?.abort();
+  inFlight.delete(songId);
+  const url = blobUrls.get(songId);
+  if (url) URL.revokeObjectURL(url);
+  blobUrls.delete(songId);
+};
+
+const fetchBlob = async (songId: string) => {
+  const controller = new AbortController();
+  inFlight.set(songId, controller);
+  try {
+    const response = await fetch(streamUrl(songId), { signal: controller.signal });
+    if (!response.ok) return;
+    const blob = await response.blob();
+    if (inFlight.get(songId) !== controller) return; // annullato nel frattempo
+    blobUrls.set(songId, URL.createObjectURL(blob));
+  } catch {
+    // il brano verrà semplicemente riprodotto in streaming
+  } finally {
+    if (inFlight.get(songId) === controller) inFlight.delete(songId);
+  }
+};
+
+let prefetchRun = 0;
+let prefetchedKey = '';
+const prefetch = async (songIds: string[]) => {
+  const run = ++prefetchRun;
+  const keep = new Set([...songIds, ...(currentSongId ? [currentSongId] : [])]);
+  for (const id of [...blobUrls.keys(), ...inFlight.keys()]) if (!keep.has(id)) dropBlob(id);
+  for (const id of songIds) {
+    if (run !== prefetchRun) return; // coda cambiata: riparte il nuovo prefetch
+    if (!blobUrls.has(id) && !inFlight.has(id)) await fetchBlob(id);
+  }
+};
+
 const loadItem = (item: QueueItem) => {
   if (player.dataset.uid === String(item.uid)) return;
+  const songId = item.song.id;
   player.dataset.uid = String(item.uid);
-  player.src = streamUrl(item.song.id);
+  currentSongId = songId;
+  const cached = blobUrls.get(songId);
+  if (!cached) {
+    // niente da condividere con la banda del brano che serve adesso
+    inFlight.get(songId)?.abort();
+    inFlight.delete(songId);
+  }
+  player.src = cached ?? streamUrl(songId);
   void player.play().catch(() => undefined);
 };
 
@@ -40,6 +93,10 @@ const unload = () => {
   delete player.dataset.uid;
   player.removeAttribute('src');
   player.load();
+  currentSongId = null;
+  prefetchedKey = '';
+  prefetchRun++;
+  for (const id of [...blobUrls.keys(), ...inFlight.keys()]) dropBlob(id);
 };
 
 const formatTime = (seconds: number) => {
@@ -72,6 +129,17 @@ export const MusicPlayer = ({ compact }: MusicPlayerProps) => {
   const hasNext = !!nextItem;
   const error = failedUid === item?.uid;
 
+  // Brani da prescaricare: i prossimi in coda (con ritorno all'inizio se la coda riparte)
+  const upcomingIds = (() => {
+    if (!item || repeat === 'one') return [] as string[];
+    const ids = queue.slice(index + 1, index + 1 + PREFETCH_AHEAD).map((q) => q.song.id);
+    if (ids.length < PREFETCH_AHEAD && (repeat === 'all' || shuffle)) {
+      ids.push(...queue.slice(0, PREFETCH_AHEAD - ids.length).map((q) => q.song.id));
+    }
+    return ids.filter((id) => id !== item.song.id);
+  })();
+  const prefetchKey = item ? `${item.uid}|${upcomingIds.join(',')}` : '';
+
   // Il brano va caricato in modo sincrono dentro il gesto dell'utente (o del tasto di sistema),
   // poi si aggiorna lo stato React.
   // L'elemento da caricare lo decide il provider (stato sincrono), non il render corrente: con
@@ -94,6 +162,10 @@ export const MusicPlayer = ({ compact }: MusicPlayerProps) => {
   useEffect(() => {
     const onTime = () => {
       setTime(player.currentTime);
+      if (player.currentTime > PREFETCH_AFTER_SECONDS && prefetchedKey !== prefetchKey) {
+        prefetchedKey = prefetchKey;
+        void prefetch(upcomingIds);
+      }
       if ('mediaSession' in navigator && Number.isFinite(player.duration) && player.duration > 0) {
         try {
           navigator.mediaSession.setPositionState({
@@ -145,7 +217,8 @@ export const MusicPlayer = ({ compact }: MusicPlayerProps) => {
       player.removeEventListener('playing', onPlaying);
       player.removeEventListener('ended', onEnded);
     };
-  }, [repeat, shuffle, queue.length, goNext, next]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [repeat, shuffle, queue.length, goNext, next, prefetchKey]);
 
   useEffect(() => {
     if (!song || !('mediaSession' in navigator)) return;
@@ -183,7 +256,8 @@ export const MusicPlayer = ({ compact }: MusicPlayerProps) => {
     else player.pause();
   };
 
-  const nowPlaying = expanded ? (
+  // Portal su body: dentro il contenitore del player (z-40) la schermata resterebbe sotto la navbar (z-50)
+  const nowPlaying = expanded ? createPortal(
     <NowPlaying
       song={song}
       playing={playing}
@@ -206,7 +280,8 @@ export const MusicPlayer = ({ compact }: MusicPlayerProps) => {
       onCycleRepeat={cycleRepeat}
       onStop={handleClose}
       onClose={() => setExpanded(false)}
-    />
+    />,
+    document.body,
   ) : null;
 
   const hide = () => {
