@@ -3,7 +3,7 @@ import { API_BASE_URL } from './config';
 // Cache persistente dei brani sul dispositivo (Cache API), con espulsione dei meno recenti.
 const CACHE_NAME = 'agora-songs-v1';
 const INDEX_KEY = 'agora.songCache';
-const MAX_SONGS = 100;
+export const MAX_SONGS = 100;
 
 export const streamUrl = (songId: string) => `${API_BASE_URL}/songs/${encodeURIComponent(songId)}/stream`;
 
@@ -38,6 +38,21 @@ export const songCache = {
       return await hit.blob();
     } catch {
       return null;
+    }
+  },
+
+  /** Indica se il brano è già salvato (senza leggerlo) e lo segna come recente, così non viene espulso. */
+  has: async (songId: string): Promise<boolean> => {
+    if (!supported) return false;
+    try {
+      const cache = await caches.open(CACHE_NAME);
+      if (!(await cache.match(streamUrl(songId)))) return false;
+      const index = readIndex();
+      index[songId] = Date.now();
+      writeIndex(index);
+      return true;
+    } catch {
+      return false;
     }
   },
 

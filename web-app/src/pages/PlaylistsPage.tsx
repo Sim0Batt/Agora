@@ -15,6 +15,8 @@ export const PlaylistsPage = () => {
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [error, setError] = useState(false);
   const [newPlaylist, setNewPlaylist] = useState('');
+  const [createOpen, setCreateOpen] = useState(false);
+  const [search, setSearch] = useState('');
   const [creating, setCreating] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
@@ -45,6 +47,7 @@ export const PlaylistsPage = () => {
     try {
       await musicApi.createPlaylist(title);
       setNewPlaylist('');
+      setCreateOpen(false);
       load();
     } catch (err) {
       setActionError(errorMessage(err, 'Creazione della playlist fallita.'));
@@ -63,6 +66,9 @@ export const PlaylistsPage = () => {
     setImportUrl('');
     setImportOpen(false);
   };
+
+  const query = search.trim().toLowerCase();
+  const visible = query ? playlists.filter((p) => p.title.toLowerCase().includes(query)) : playlists;
 
   const quickPlay = async (playlist: Playlist) => {
     setActionError(null);
@@ -86,40 +92,42 @@ export const PlaylistsPage = () => {
             </Link>
             <h1 className="text-3xl font-bold">Playlist</h1>
           </div>
-          <button
-            type="button"
-            onClick={() => setImportOpen(true)}
-            className="rounded-lg border border-border px-5 py-2 font-semibold transition-colors hover:border-accent hover:text-accent"
-          >
-            Importa da YouTube
-          </button>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => setCreateOpen(true)}
+              className="rounded-lg bg-accent px-5 py-2 font-semibold text-white transition-colors hover:bg-accent-hover"
+            >
+              Nuova playlist
+            </button>
+            <button
+              type="button"
+              onClick={() => setImportOpen(true)}
+              className="rounded-lg border border-border px-5 py-2 font-semibold transition-colors hover:border-accent hover:text-accent"
+            >
+              Importa da YouTube
+            </button>
+          </div>
         </div>
 
-        <form onSubmit={handleCreate} className="flex gap-2">
-          <input
-            value={newPlaylist}
-            onChange={(e) => setNewPlaylist(e.target.value)}
-            placeholder="Nome nuova playlist"
-            maxLength={100}
-            className="flex-1 rounded-lg border border-border bg-surface-alt px-4 py-2 text-text outline-none focus:border-accent"
-          />
-          <button
-            type="submit"
-            disabled={creating || !newPlaylist.trim()}
-            className="rounded-lg bg-accent px-5 py-2 font-semibold text-white transition-colors hover:bg-accent-hover disabled:opacity-50"
-          >
-            {creating ? 'Creazione…' : 'Crea'}
-          </button>
-        </form>
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Cerca tra le playlist"
+          className="w-full rounded-lg border border-border bg-surface-alt px-4 py-2 text-text outline-none focus:border-accent"
+        />
         {actionError && <p className="text-sm text-red-400">{actionError}</p>}
 
         {error ? (
           <p className="text-sm text-text-muted">Impossibile caricare le playlist.</p>
-        ) : playlists.length === 0 ? (
-          <p className="text-sm text-text-muted">Nessuna playlist.</p>
+        ) : visible.length === 0 ? (
+          <p className="text-sm text-text-muted">
+            {playlists.length === 0 ? 'Nessuna playlist.' : 'Nessuna playlist trovata.'}
+          </p>
         ) : (
           <ul className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-            {playlists.map((playlist) => (
+            {visible.map((playlist) => (
               <li
                 key={playlist.id}
                 className="group relative rounded-xl bg-surface-alt p-3 transition-colors hover:bg-border/40"
@@ -146,6 +154,45 @@ export const PlaylistsPage = () => {
           </ul>
         )}
       </main>
+
+      {createOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4"
+          onClick={() => setCreateOpen(false)}
+        >
+          <form
+            onSubmit={handleCreate}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md space-y-4 rounded-xl border border-border bg-surface-alt p-6"
+          >
+            <h2 className="text-lg font-semibold">Nuova playlist</h2>
+            <input
+              value={newPlaylist}
+              onChange={(e) => setNewPlaylist(e.target.value)}
+              placeholder="Titolo della playlist"
+              maxLength={100}
+              autoFocus
+              className="w-full rounded-lg border border-border bg-surface px-4 py-2 text-text outline-none focus:border-accent"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setCreateOpen(false)}
+                className="rounded-lg border border-border px-4 py-2 transition-colors hover:border-accent"
+              >
+                Annulla
+              </button>
+              <button
+                type="submit"
+                disabled={creating || !newPlaylist.trim()}
+                className="rounded-lg bg-accent px-5 py-2 font-semibold text-white transition-colors hover:bg-accent-hover disabled:opacity-50"
+              >
+                {creating ? 'Creazione…' : 'Crea'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {importOpen && (
         <div

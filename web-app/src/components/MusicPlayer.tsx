@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { songCache, streamUrl } from '../api/songCache';
+import { MAX_SONGS, songCache, streamUrl } from '../api/songCache';
 import { useMusic, type QueueItem } from '../context/musicContext';
 import { QueuePanel } from './QueuePanel';
 import { NowPlaying } from './NowPlaying';
@@ -65,15 +65,35 @@ const fetchBlob = async (songId: string) => {
   }
 };
 
+// Il resto della coda viene scaricato un brano alla volta solo nella cache su disco (niente RAM)
+const diskInFlight = new Set<string>();
+const warmDisk = async (songId: string) => {
+  if (diskInFlight.has(songId) || (await songCache.has(songId))) return;
+  diskInFlight.add(songId);
+  try {
+    const response = await fetch(streamUrl(songId));
+    if (response.ok) await songCache.put(songId, response);
+  } catch {
+    // il brano verrà riprodotto in streaming
+  } finally {
+    diskInFlight.delete(songId);
+  }
+};
+
 let prefetchRun = 0;
 let prefetchedKey = '';
-const prefetch = async (songIds: string[]) => {
+// memoryIds: finestra in RAM (con salvataggio su disco); diskIds: resto della coda, solo su disco
+const prefetch = async (memoryIds: string[], diskIds: string[]) => {
   const run = ++prefetchRun;
-  const keep = new Set([...songIds, ...(currentSongId ? [currentSongId] : [])]);
+  const keep = new Set([...memoryIds, ...(currentSongId ? [currentSongId] : [])]);
   for (const id of [...blobUrls.keys(), ...inFlight.keys()]) if (!keep.has(id)) dropBlob(id);
-  for (const id of songIds) {
+  for (const id of memoryIds) {
     if (run !== prefetchRun) return; // coda cambiata: riparte il nuovo prefetch
     if (!blobUrls.has(id) && !inFlight.has(id)) await fetchBlob(id);
+  }
+  for (const id of diskIds) {
+    if (run !== prefetchRun) return;
+    await warmDisk(id);
   }
 };
 
@@ -147,14 +167,13 @@ export const MusicPlayer = ({ compact }: MusicPlayerProps) => {
   const hasNext = !!nextItem;
   const error = failedUid === item?.uid;
 
-  // Brani da prescaricare: i prossimi in coda (con ritorno all'inizio se la coda riparte)
+  // Brani da prescaricare: tutta la coda che segue (con ritorno all'inizio se riparte), senza superare
+  // la capienza della cache su disco, altrimenti i brani scaricati per primi verrebbero espulsi
   const upcomingIds = (() => {
     if (!item || repeat === 'one') return [] as string[];
-    const ids = queue.slice(index + 1, index + 1 + PREFETCH_AHEAD).map((q) => q.song.id);
-    if (ids.length < PREFETCH_AHEAD && (repeat === 'all' || shuffle)) {
-      ids.push(...queue.slice(0, PREFETCH_AHEAD - ids.length).map((q) => q.song.id));
-    }
-    return ids.filter((id) => id !== item.song.id);
+    const ids = queue.slice(index + 1).map((q) => q.song.id);
+    if (repeat === 'all' || shuffle) ids.push(...queue.slice(0, index).map((q) => q.song.id));
+    return [...new Set(ids)].filter((id) => id !== item.song.id).slice(0, MAX_SONGS - 1);
   })();
   const prefetchKey = item ? `${item.uid}|${upcomingIds.join(',')}` : '';
 
@@ -183,7 +202,8 @@ export const MusicPlayer = ({ compact }: MusicPlayerProps) => {
       if (player.currentTime > PREFETCH_AFTER_SECONDS && prefetchedKey !== prefetchKey) {
         prefetchedKey = prefetchKey;
         // il brano in ascolto va per ultimo: entra nella cache dopo i successivi
-        void prefetch(item ? [...upcomingIds, item.song.id] : upcomingIds);
+        const memory = upcomingIds.slice(0, PREFETCH_AHEAD);
+        void prefetch(item ? [...memory, item.song.id] : memory, upcomingIds.slice(PREFETCH_AHEAD));
       }
       if ('mediaSession' in navigator && Number.isFinite(player.duration) && player.duration > 0) {
         try {
