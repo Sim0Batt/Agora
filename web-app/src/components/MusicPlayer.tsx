@@ -1,5 +1,6 @@
 import { createPortal } from 'react-dom';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { musicApi } from '../api/music';
 import { MAX_SONGS, songCache, streamUrl } from '../api/songCache';
 import { useMusic, type QueueItem } from '../context/musicContext';
 import { QueuePanel } from './QueuePanel';
@@ -34,6 +35,27 @@ const PREFETCH_AFTER_SECONDS = 3;
 const blobUrls = new Map<string, string>(); // songId -> object URL
 const inFlight = new Map<string, AbortController>();
 let currentSongId: string | null = null;
+
+// Secondi effettivamente ascoltati del brano corrente (i seek non contano) e relativo brano
+let listenedSeconds = 0;
+let lastTime = 0;
+let listeningSong: { title: string; author: string } | null = null;
+
+const trackListening = () => {
+  const delta = player.currentTime - lastTime;
+  if (!player.paused && delta > 0 && delta < 2) listenedSeconds += delta;
+  lastTime = player.currentTime;
+};
+
+const reportListening = () => {
+  const seconds = Math.round(listenedSeconds);
+  const song = listeningSong;
+  listenedSeconds = 0;
+  lastTime = 0;
+  listeningSong = null;
+  if (!song || seconds < 1) return;
+  musicApi.saveListening(song.title, song.author, seconds).catch(() => undefined);
+};
 
 const dropBlob = (songId: string) => {
   inFlight.get(songId)?.abort();
@@ -100,6 +122,8 @@ const prefetch = async (memoryIds: string[], diskIds: string[]) => {
 const loadItem = (item: QueueItem) => {
   if (player.dataset.uid === String(item.uid)) return;
   const songId = item.song.id;
+  reportListening();
+  listeningSong = { title: item.song.title, author: item.song.author };
   player.dataset.uid = String(item.uid);
   currentSongId = songId;
   const cached = blobUrls.get(songId);
@@ -127,6 +151,7 @@ const loadItem = (item: QueueItem) => {
 };
 
 const unload = () => {
+  reportListening();
   player.pause();
   delete player.dataset.uid;
   player.removeAttribute('src');
@@ -198,6 +223,7 @@ export const MusicPlayer = ({ compact }: MusicPlayerProps) => {
 
   useEffect(() => {
     const onTime = () => {
+      trackListening();
       setTime(player.currentTime);
       if (player.currentTime > PREFETCH_AFTER_SECONDS && prefetchedKey !== prefetchKey) {
         prefetchedKey = prefetchKey;

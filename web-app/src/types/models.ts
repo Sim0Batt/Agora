@@ -48,3 +48,10 @@ export interface Playlist {
   title: string;
   count: number;
 }
+
+export interface MusicStats {
+  most_listened_song: string;
+  most_listened_artist: string;
+  num_songs_listened: number;
+  listened: number;
+}

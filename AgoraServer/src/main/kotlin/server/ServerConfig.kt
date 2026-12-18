@@ -44,6 +44,8 @@ import server.models.notes.SaveNoteJson
 import server.models.TodoJson
 import server.models.music.CreatePlaylistJson
 import server.models.music.DownloadSongJson
+import server.models.music.ListenHistoryJson
+import server.models.music.MusicStatsJson
 import server.models.music.SongJson
 import java.io.File
 
@@ -388,6 +390,26 @@ fun Application.module() {
                 if (e is CancellationException) {
                     currentCoroutineContext().ensureActive()
                 }
+                logger.error(e.message!!)
+                call.respond(HttpStatusCode.InternalServerError)
+            }
+        }
+
+        post("/stats/song"){
+            try {
+                val input = call.receive<ListenHistoryJson>()
+                songsManager.saveListening(input.listened, input.author, input.title)
+                call.respond("OK")
+            }catch (e: Exception){
+                logger.error(e.message!!)
+                call.respond(HttpStatusCode.InternalServerError)
+            }
+        }
+
+        get("/stats"){
+            try {
+                call.respond<MusicStatsJson>(songsManager.getStats())
+            }catch (e: Exception){
                 logger.error(e.message!!)
                 call.respond(HttpStatusCode.InternalServerError)
             }

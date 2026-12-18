@@ -1,6 +1,6 @@
 import { apiClient } from './client';
 import { songCache } from './songCache';
-import type { Playlist, SearchSong, Song } from '../types/models';
+import type { MusicStats, Playlist, SearchSong, Song } from '../types/models';
 
 export const musicApi = {
     search: async (title: string): Promise<SearchSong[]> => {
@@ -12,6 +12,16 @@ export const musicApi = {
     },
     download: async (song: SearchSong): Promise<void> => {
         await apiClient.post('/music/download', song, { timeout: 600_000 });
+    },
+    saveListening: async (title: string, author: string, listened: number): Promise<void> => {
+        await apiClient.post('/stats/song', { title, author, listened });
+    },
+    getStats: async (): Promise<MusicStats> => {
+        const response = await apiClient.get<MusicStats>('/stats');
+        if (typeof response.data !== 'object' || response.data === null) {
+            throw new Error(String(response.data));
+        }
+        return response.data;
     },
     listSongs: async (): Promise<Song[]> => {
         const response = await apiClient.get<Song[]>('/songs');

@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { DashBoard } from '../components/Dashboard';
 import { useParams } from 'react-router-dom';
 import { apiClient } from '../api/client';
@@ -42,12 +42,20 @@ export default function LatexEditor() {
     const [compileLog, setCompileLog] = useState<string | null>(null);
     const [logVisible, setLogVisible] = useState(false);
 
+    const loadedRef = useRef(false);
+    const lastSavedRef = useRef<string | null>(null);
+    const codeRef = useRef(code);
+    codeRef.current = code;
+    const busyRef = useRef(false);
+
     // ── Compilazione: salva + pdflatex ──────────────────────────────────
     const compilePdf = useCallback(async () => {
         setCompiling(true);
         setCompileLog(null);
+        busyRef.current = true;
         try {
             const res = await apiClient.post('/latex/update', { noteId: Number(id), length: 0, content: code });
+            lastSavedRef.current = code;
             setCompileLog(res.data.log ?? 'Salvato con successo.');
             setLogVisible(true);
         } catch (err: unknown) {
@@ -58,9 +66,29 @@ export default function LatexEditor() {
             setCompileLog(`ERRORE: ${msg}`);
             setLogVisible(true);
         } finally {
+            busyRef.current = false;
             setCompiling(false);
         }
     }, [code, id]);
+
+    // Salvataggio automatico in background ogni 5 secondi
+    useEffect(() => {
+        if (!id) return;
+        const timer = window.setInterval(async () => {
+            const content = codeRef.current;
+            if (!loadedRef.current || busyRef.current || content === lastSavedRef.current) return;
+            busyRef.current = true;
+            try {
+                await apiClient.post('/latex/update', { noteId: Number(id), length: 0, content });
+                lastSavedRef.current = content;
+            } catch {
+                // silenzioso: verrà ritentato al prossimo ciclo
+            } finally {
+                busyRef.current = false;
+            }
+        }, 5000);
+        return () => window.clearInterval(timer);
+    }, [id]);
 
     const downloadPdf = useCallback(async () => {
         if (!id) return;
@@ -90,11 +118,14 @@ export default function LatexEditor() {
                 apiClient.get('/latex/list'),
             ]);
 
+            lastSavedRef.current = contentResponse.data;
+            loadedRef.current = true;
             setCode(contentResponse.data);
 
             const currentNote = notesResponse.data.find((item: { id: string; title: string }) => Number(item.id) === Number(id));
             setNoteTitle(currentNote?.title ?? '');
         };
+        loadedRef.current = false;
         if (id) fetchContent();
     }, [id]);
 
