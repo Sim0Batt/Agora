@@ -3,7 +3,7 @@ import { MusicPlayer } from './MusicPlayer';
 import { ImportStatus } from './ImportStatus';
 import { useMusic } from '../context/musicContext';
 
-const COMPACT_ROUTES = ['/notes/editor', '/latex/editor', '/notes/copy-to-latex'];
+const COMPACT_ROUTES = ['/notes/editor', '/latex/editor', '/latex/projects/', '/notes/copy-to-latex'];
 
 export const RootLayout = () => {
   const { pathname } = useLocation();

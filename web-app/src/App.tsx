@@ -2,6 +2,8 @@ import { HomePage } from './pages/HomePage';
 import { createBrowserRouter, RouterProvider } from 'react-router-dom';
 import { LatexNotes } from './pages/LatexNotes';
 import LatexEditor from './pages/LatexEditor';
+import { LatexProjects } from './pages/LatexProjects';
+import LatexProjectEditor from './pages/LatexProjectEditor';
 import { NotesPage } from './pages/NotesPage';
 import NoteEditor from './pages/NoteEditor';
 import CopyNoteToLatex from './pages/CopyNoteToLatex';
@@ -27,6 +29,14 @@ const router = createBrowserRouter([
       {
         path: '/latex/editor/:id',
         element: <LatexEditor />,
+      },
+      {
+        path: '/latex/projects',
+        element: <LatexProjects />,
+      },
+      {
+        path: '/latex/projects/:id',
+        element: <LatexProjectEditor />,
       },
       {
         path: '/notes',

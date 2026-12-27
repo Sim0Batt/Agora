@@ -7,6 +7,7 @@ export const DashBoard = () => {
         'Home Page': '/',
         'Notes': '/notes',
         'Latex Editor': '/latex',
+        'Progetti LaTeX': '/latex/projects',
         'Musica': '/music',
         'Playlist': '/music/playlists',
         'Copia in LaTeX': '/notes/copy-to-latex',

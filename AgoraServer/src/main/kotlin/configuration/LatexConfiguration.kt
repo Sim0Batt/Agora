@@ -15,4 +15,7 @@ class LatexConfiguration {
 
     @field:Element(name = "ImgPath", required = false)
     var imgPath: String = ""
+
+    @field:Element(name = "ProjectsPath", required= false)
+    var projectsPath: String = ""
 }

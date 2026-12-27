@@ -1,5 +1,5 @@
 import { apiClient } from './client';
-import type { LatexNoteJson } from '../types/models';
+import type { LatexNoteJson, LatexProject, LatexProjectFile } from '../types/models';
 
 export const latexApi = {
     createNote: async (note: LatexNoteJson): Promise<unknown> => {
@@ -54,6 +54,53 @@ export const latexApi = {
             throw new Error(decode(response.data) || 'Il server non ha restituito un PDF.');
         }
 
+        return new Blob([response.data], { type: 'application/pdf' });
+    },
+
+    createProject: async (title: string): Promise<string> => {
+        const response = await apiClient.post('/latex/project', { title });
+        return String(response.data);
+    },
+
+    listProjects: async (): Promise<LatexProject[]> => {
+        const response = await apiClient.get<LatexProject[]>('/latex/projects');
+        return response.data;
+    },
+
+    deleteProject: async (projectId: string): Promise<void> => {
+        await apiClient.delete(`/latex/project/${encodeURIComponent(projectId)}`);
+    },
+
+    getProjectFiles: async (projectId: string): Promise<LatexNoteJson[]> => {
+        const response = await apiClient.get<LatexNoteJson[]>(`/latex/project/files/${encodeURIComponent(projectId)}`);
+        return response.data;
+    },
+
+    saveProjectFile: async (projectId: string, name: string, content: string): Promise<void> => {
+        await apiClient.post(`/latex/project/save/${encodeURIComponent(projectId)}`, { title: name, content, type: '' });
+    },
+
+    addProjectFile: async (projectId: string, file: LatexProjectFile): Promise<void> => {
+        await apiClient.post(`/latex/project/${encodeURIComponent(projectId)}/file`, file);
+    },
+
+    setProjectMainFile: async (projectId: string, file: LatexProjectFile): Promise<void> => {
+        await apiClient.post(`/latex/project/${encodeURIComponent(projectId)}/main-file`, file);
+    },
+
+    uploadProjectFile: async (projectId: string, file: File): Promise<void> => {
+        const formData = new FormData();
+        formData.append('id', projectId);
+        formData.append('file', file);
+        await apiClient.post('/latex/project/upload', formData, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+        });
+    },
+
+    compileProject: async (projectId: string): Promise<Blob> => {
+        const response = await apiClient.post<ArrayBuffer>(`/latex/project/${encodeURIComponent(projectId)}/compile`, undefined, {
+            responseType: 'arraybuffer',
+        });
         return new Blob([response.data], { type: 'application/pdf' });
     },
 };

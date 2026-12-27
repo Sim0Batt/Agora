@@ -3,6 +3,7 @@ package script
 import configuration.LatexConfiguration
 import database.QueryManager
 import database.tables.LatexNotesTable
+import database.tables.LatexProjectsTable
 import io.ktor.http.content.MultiPartData
 import io.ktor.http.content.PartData
 import io.ktor.http.content.forEachPart
@@ -10,8 +11,16 @@ import io.ktor.http.content.streamProvider
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
+import org.jetbrains.exposed.v1.jdbc.insert
+import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import org.jetbrains.exposed.v1.jdbc.update
+import server.models.latexnotes.CreateProjectJson
+import server.models.latexnotes.LatexNoteJson
+import server.models.latexnotes.LatexProjectInfoJson
+import server.models.latexnotes.ProjectFileJson
 import java.io.File
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 class LatexManager(val connection: Database, val latexConf: LatexConfiguration, val logger: LoggerWriter) {
@@ -168,6 +177,288 @@ class LatexManager(val connection: Database, val latexConf: LatexConfiguration, 
         }catch (e: Exception){
             throw Exception("Error while deleting note $title ${e.message}: ${e.stackTraceToString()}")
         }
+    }
+
+    fun createLatexProject(title: String): String{
+        try {
+            val id = transaction(connection){
+                LatexProjectsTable.insert {
+                    it[LatexProjectsTable.id] = UUID.randomUUID().toString()
+                    it[LatexProjectsTable.title] = title
+                    it[LatexProjectsTable.folder] = latexConf.projectsPath + title.replace(" ", "_")
+                    it[LatexProjectsTable.mainFile] = latexConf.projectsPath + title.replace(" ", "_") + "/main.tex"
+                }[LatexProjectsTable.id]
+            }
+            File(latexConf.projectsPath + title.replace(" ", "_")).mkdir()
+            File(latexConf.projectsPath + title.replace(" ", "_") + "/main.tex").createNewFile()
+
+            return id.value
+        }catch (e: Exception){
+            throw Exception("Error while creating latex project $title ${e.message}: ${e.stackTraceToString()}")
+        }
+    }
+
+    fun getProjectsFiles(id: String): List<ProjectFileJson>{
+        try {
+            val projectPath = transaction(connection){
+                LatexProjectsTable.selectAll().where {
+                    LatexProjectsTable.id eq id
+                }.first()[LatexProjectsTable.folder]
+            }
+            val tmp = mutableListOf<ProjectFileJson>()
+            File(projectPath).listFiles()!!.forEach { file: File ->
+                tmp.add(
+                    ProjectFileJson(
+                        file.name,
+                        file.extension
+                    )
+                )
+            }
+
+            return tmp
+        }catch (e: Exception){
+            throw Exception("Error while listing the files for project $id ${e.message}: ${e.stackTraceToString()}")
+        }
+    }
+
+    fun addFileToProject(fileJson: ProjectFileJson, id: String){
+        try {
+            val projectPath = transaction(connection){
+                LatexProjectsTable.selectAll().where {
+                    LatexProjectsTable.id eq id
+                }.first()[LatexProjectsTable.folder]
+            }
+            require(
+                fileJson.title.isNotBlank() &&
+                    !fileJson.title.contains('/') &&
+                    !fileJson.title.contains('\\') &&
+                    fileJson.title != "." &&
+                    fileJson.title != ".." &&
+                    fileJson.type.isNotBlank() &&
+                    !fileJson.type.contains('/') &&
+                    !fileJson.type.contains('\\')
+            ) { "Invalid project filename" }
+            if (!File(projectPath, "${fileJson.title}.${fileJson.type}").createNewFile()) {
+                throw IllegalStateException("Project file already exists")
+            }
+        }catch (e: Exception){
+            throw Exception("Error while creating a new file for project $id ${e.message}: ${e.stackTraceToString()}")
+        }
+    }
+
+    fun selectMainFile(fileJson: ProjectFileJson, id: String){
+        try {
+            transaction(connection){
+                val projectPath = LatexProjectsTable.selectAll().where {
+                    LatexProjectsTable.id eq id
+                }.first()[LatexProjectsTable.folder]
+
+                LatexProjectsTable.update({ LatexProjectsTable.id eq id}){
+                    it[LatexProjectsTable.mainFile] = projectPath + "/" + fileJson.title
+                }
+            }
+        }catch (e: Exception){
+            throw Exception("Error while selecting the main file ${e.message}: ${e.stackTraceToString()}")
+        }
+    }
+
+    suspend fun addFileToProject(multiPartData: MultiPartData){
+        try {
+            var projectId: String? = null
+            val pendingFiles = mutableListOf<Pair<String, ByteArray>>()
+
+            multiPartData.forEachPart { part ->
+                try {
+                    when (part) {
+                        is PartData.FormItem -> {
+                            if (part.name == "id" || part.name == "projectId") {
+                                projectId = part.value.trim()
+                            }
+                        }
+
+                        is PartData.FileItem -> {
+                            val originalName = part.originalFileName
+                                ?: throw IllegalArgumentException("Uploaded file has no filename")
+                            require(
+                                originalName.isNotBlank() &&
+                                    !originalName.contains('/') &&
+                                    !originalName.contains('\\') &&
+                                    originalName != "." &&
+                                    originalName != ".."
+                            ) { "Invalid uploaded filename" }
+
+                            @Suppress("DEPRECATION")
+                            val fileBytes = part.streamProvider().use { it.readBytes() }
+                            pendingFiles += originalName to fileBytes
+                        }
+
+                        else -> Unit
+                    }
+                } finally {
+                    part.dispose()
+                }
+            }
+
+            val id = projectId?.takeIf { it.isNotBlank() }
+                ?: throw IllegalArgumentException("Multipart field 'id' is required")
+            require(pendingFiles.isNotEmpty()) { "Multipart file is required" }
+
+            val projectPath = transaction(connection) {
+                LatexProjectsTable.selectAll().where {
+                    LatexProjectsTable.id eq id
+                }.first()[LatexProjectsTable.folder]
+            }
+            val projectDirectory = File(projectPath)
+            if (!projectDirectory.exists() && !projectDirectory.mkdirs()) {
+                throw IllegalStateException("Unable to create project directory")
+            }
+
+            pendingFiles.forEach { (fileName, fileBytes) ->
+                File(projectDirectory, fileName).writeBytes(fileBytes)
+            }
+
+            logger.info("Project files saved")
+        }catch (e: Exception){
+            throw Exception("Error while adding a file to project ${e.message}: ${e.stackTraceToString()}")
+        }
+    }
+
+    fun compileProject(id: String): File{
+        try {
+            logger.info("Generating PDF for project $id")
+
+            val projectInfo = transaction(connection) {
+                val project = LatexProjectsTable.selectAll().where {
+                    LatexProjectsTable.id eq id
+                }.first()
+                project[LatexProjectsTable.folder] to project[LatexProjectsTable.mainFile]
+            }
+            val projectDirectory = File(projectInfo.first)
+            val mainFileName = projectInfo.second
+            require(mainFileName.isNotBlank()) { "Project $id has no main file selected" }
+            require(
+                !mainFileName.contains('/') &&
+                    !mainFileName.contains('\\') &&
+                    mainFileName != "." &&
+                    mainFileName != ".."
+            ) { "Project main file name is invalid" }
+
+            val mainFile = File(projectDirectory, mainFileName)
+            require(projectDirectory.isDirectory) { "Project directory does not exist" }
+            require(mainFile.isFile) { "Project main file does not exist: $mainFileName" }
+
+            val safeProjectId = id.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
+            require(safeProjectId.isNotEmpty()) { "Project id is invalid" }
+            val pdfOutputDir = File(latexConf.pdfPath, "projects/$safeProjectId")
+            if (!pdfOutputDir.exists() && !pdfOutputDir.mkdirs()) {
+                throw IllegalStateException("Unable to create project PDF output directory")
+            }
+
+            val pdfFile = File(pdfOutputDir, "${mainFile.nameWithoutExtension}.pdf")
+            if (pdfFile.exists() && !pdfFile.delete()) {
+                throw IllegalStateException("Unable to remove previous project PDF")
+            }
+
+            val logFile = File(pdfOutputDir, "pdflatex.log")
+            val process = ProcessBuilder(
+                latexConf.engine,
+                "-interaction=nonstopmode",
+                "-halt-on-error",
+                "-output-directory", pdfOutputDir.absolutePath,
+                mainFile.name
+            )
+                .directory(projectDirectory)
+                .redirectErrorStream(true)
+                .redirectOutput(logFile)
+                .start()
+
+            val finished = process.waitFor(180, TimeUnit.SECONDS)
+            if (!finished) {
+                process.destroyForcibly()
+                process.waitFor(5, TimeUnit.SECONDS)
+                throw Exception("Latex project compile timed out")
+            }
+
+            val compilerOutput = logFile.takeIf { it.exists() }?.readText().orEmpty()
+            logFile.delete()
+
+            if (pdfFile.exists() && pdfFile.length() > 0L) {
+                if (process.exitValue() != 0) {
+                    logger.info(
+                        "pdflatex returned non-zero but produced a project PDF. " +
+                            "exit=${process.exitValue()}\n$compilerOutput"
+                    )
+                }
+                return pdfFile
+            }
+
+            logger.error("Error during project latex compile:\n$compilerOutput")
+            throw Exception("Latex project compile failed:\n$compilerOutput")
+        } catch (e: Exception) {
+            throw Exception("Error while compiling project $id ${e.message}: ${e.stackTraceToString()}")
+        }
+    }
+
+    fun updateFile(projectId: String, title: String, content: String){
+        try {
+            val projectPath = transaction(connection){
+                LatexProjectsTable.selectAll().where {
+                    LatexProjectsTable.id eq id
+                }.first()[LatexProjectsTable.folder]
+            }
+
+            File("$projectPath/$title").writeText(content)
+        }catch (e: Exception) {
+            throw Exception("Error while updating the file $title ${e.message}: ${e.stackTraceToString()}")
+        }
+    }
+
+    fun getProjects(): List<LatexProjectInfoJson>{
+        return transaction(connection) {
+            LatexProjectsTable.selectAll().map {
+                LatexProjectInfoJson(
+                    it[LatexProjectsTable.title],
+                    it[LatexProjectsTable.mainFile],
+                    it[LatexProjectsTable.id].value
+                )
+            }
+        }
+    }
+
+    fun getFilesContent(projectId: String): List<LatexNoteJson>{
+        try {
+            val projectPath = transaction(connection){
+                LatexProjectsTable.selectAll().where {
+                    LatexProjectsTable.id eq id
+                }.first()[LatexProjectsTable.folder]
+            }
+
+            return File(projectPath).listFiles().map {
+                LatexNoteJson(
+                    it.name,
+                    it.readText(),
+                    ""
+                )
+            }
+        }catch (e: Exception){
+            throw Exception("Error while reading files for project $projectId ${e.message}: ${e.stackTraceToString()}")
+        }
+    }
+
+    fun deleteProject(id: String){
+        val projectPath = transaction(connection){
+            LatexProjectsTable.selectAll().where {
+                LatexProjectsTable.id eq id
+            }.first()[LatexProjectsTable.folder]
+        }
+
+        transaction(connection){
+            LatexProjectsTable.deleteWhere {
+                LatexProjectsTable.id eq id
+            }
+        }
+
+        File(projectPath).deleteRecursively()
     }
 
 }

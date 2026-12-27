@@ -42,6 +42,8 @@ import server.models.latexnotes.LatexNoteJson
 import server.models.music.MusicSearchJson
 import server.models.notes.SaveNoteJson
 import server.models.TodoJson
+import server.models.latexnotes.CreateProjectJson
+import server.models.latexnotes.ProjectFileJson
 import server.models.music.CreatePlaylistJson
 import server.models.music.DownloadSongJson
 import server.models.music.ListenHistoryJson
@@ -538,6 +540,136 @@ fun Application.module() {
             call.response.header(HttpHeaders.AcceptRanges, "bytes")
             call.response.header(HttpHeaders.CacheControl, "private, max-age=3600")
             call.respondFile(file)  // con PartialContent gestisce Range, 206 e Content-Length
+        }
+
+
+        // LATEX PROJECTS
+
+        get("/latex/projects"){
+            call.respond(latexManager.getProjects())
+        }
+
+        get("/latex/project/files/{id}"){
+            val id = call.parameters["id"]
+                ?: return@get call.respond(HttpStatusCode.BadRequest)
+            call.respond(latexManager.getFilesContent(id))
+        }
+
+        post("/latex/project") {
+            try {
+                val input = call.receive<CreateProjectJson>()
+                call.respond(latexManager.createLatexProject(input.title))
+            } catch (e: Exception) {
+                if (e is CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                }
+                logger.error(e.message ?: e.stackTraceToString())
+                call.respond(HttpStatusCode.InternalServerError)
+            }
+        }
+
+        get("/latex/project/{id}/files") {
+            try {
+                val id = call.parameters["id"]
+                    ?: return@get call.respond(HttpStatusCode.BadRequest)
+                call.respond(latexManager.getProjectsFiles(id))
+            } catch (e: Exception) {
+                if (e is CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                }
+                logger.error(e.message ?: e.stackTraceToString())
+                call.respond(HttpStatusCode.InternalServerError)
+            }
+        }
+
+        post("/latex/project/{id}/file") {
+            try {
+                val id = call.parameters["id"]
+                    ?: return@post call.respond(HttpStatusCode.BadRequest)
+                val file = call.receive<ProjectFileJson>()
+                latexManager.addFileToProject(file, id)
+                call.respond(HttpStatusCode.OK)
+            } catch (e: Exception) {
+                if (e is CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                }
+                logger.error(e.message ?: e.stackTraceToString())
+                call.respond(HttpStatusCode.InternalServerError)
+            }
+        }
+
+        post("/latex/project/{id}/main-file") {
+            try {
+                val id = call.parameters["id"]
+                    ?: return@post call.respond(HttpStatusCode.BadRequest)
+                val file = call.receive<ProjectFileJson>()
+                latexManager.selectMainFile(file, id)
+                call.respond(HttpStatusCode.OK)
+            } catch (e: Exception) {
+                if (e is CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                }
+                logger.error(e.message ?: e.stackTraceToString())
+                call.respond(HttpStatusCode.InternalServerError)
+            }
+        }
+
+        post("/latex/project/upload") {
+            try {
+                latexManager.addFileToProject(call.receiveMultipart())
+                call.respond(HttpStatusCode.OK)
+            } catch (e: Exception) {
+                if (e is CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                }
+                logger.error(e.message ?: e.stackTraceToString())
+                call.respond(HttpStatusCode.InternalServerError)
+            }
+        }
+
+        post("/latex/project/{id}/compile") {
+            try {
+                val id = call.parameters["id"]
+                    ?: return@post call.respond(HttpStatusCode.BadRequest)
+                call.respondFile(latexManager.compileProject(id))
+            } catch (e: Exception) {
+                if (e is CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                }
+                logger.error(e.message ?: e.stackTraceToString())
+                call.respond(HttpStatusCode.InternalServerError)
+            }
+        }
+
+        post("/latex/project/save/{id}"){
+            try {
+                val id = call.parameters["id"]
+                    ?: return@post call.respond(HttpStatusCode.BadRequest)
+                val input = call.receive<LatexNoteJson>()
+                latexManager.updateFile(id, input.title, input.content)
+                call.respond("OK")
+            } catch (e: Exception) {
+                if (e is CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                }
+                logger.error(e.message ?: e.stackTraceToString())
+                call.respond(HttpStatusCode.InternalServerError)
+            }
+        }
+
+        delete("/latex/project/{id}"){
+            try {
+                val id= call.parameters["id"]
+                    ?: return@delete call.respond(HttpStatusCode.BadRequest)
+                latexManager.deleteProject(id)
+                call.respond("OK")
+            }catch (e: Exception){
+                if (e is CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                }
+                logger.error(e.message ?: e.stackTraceToString())
+                call.respond(HttpStatusCode.InternalServerError)
+            }
         }
 
     }

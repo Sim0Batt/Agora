@@ -55,3 +55,14 @@ export interface MusicStats {
   num_songs_listened: number;
   listened: number;
 }
+
+export interface LatexProjectFile {
+    title: string;
+    type: string;
+}
+
+export interface LatexProject {
+    id: string;
+    title: string;
+    main: string;
+}
