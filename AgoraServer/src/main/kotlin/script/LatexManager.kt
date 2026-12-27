@@ -8,6 +8,7 @@ import io.ktor.http.content.MultiPartData
 import io.ktor.http.content.PartData
 import io.ktor.http.content.forEachPart
 import io.ktor.http.content.streamProvider
+import kotlinx.datetime.LocalDate
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
@@ -191,6 +192,66 @@ class LatexManager(val connection: Database, val latexConf: LatexConfiguration, 
             }
             File(latexConf.projectsPath + title.replace(" ", "_")).mkdir()
             File(latexConf.projectsPath + title.replace(" ", "_") + "/main.tex").createNewFile()
+            File(latexConf.projectsPath + title.replace(" ", "_") + "/main.tex").writeText("""
+\documentclass{article}
+\usepackage{graphicx} % Required for inserting images
+\usepackage{geometry}
+\usepackage{subcaption}
+\geometry{a4paper, top=1 cm, bottom=1.5cm, left=1.5cm, right=2cm, bindingoffset=5mm}
+\newenvironment{sistema}% 
+{\left\lbrace\begin{array}{@{}l@{}}}% 
+{\end{array}\right.} 
+\usepackage{hyperref}
+\usepackage{color}
+\usepackage{amssymb}
+\usepackage{amsmath}
+\usepackage{textcomp}
+\hypersetup{
+    colorlinks=true, 
+    linktoc=all,     
+    linkcolor=black,  
+}
+\DeclareMathSizes{11}{11}{11}{11}
+\definecolor{dkgreen}{rgb}{0,0.6,0}
+\definecolor{gray}{rgb}{0.5,0.5,0.5}
+\definecolor{mauve}{rgb}{0.58,0,0.82}
+\usepackage{xcolor}
+\colorlet{keyword}{blue!100!black!80}
+\colorlet{comment}{green!90!black!90}
+\usepackage{listings}
+
+\lstdefinelanguage{C}{
+  morekeywords={
+    void, int, int64, while, for
+  },
+  morecomment=[l]--
+}
+\lstdefinestyle{c}{
+  language     = C,
+  basicstyle   = \ttfamily,
+  keywordstyle = [1]\color{keyword}\bfseries,
+  keywordstyle = [2]\color{STD}\bfseries,
+  commentstyle = \color{comment}
+}
+  
+  
+
+
+\title{Titolo}
+\author{AUTHOR\_NAME}
+\date{${java.time.LocalDate.now()}}
+
+\begin{document}
+
+\maketitle
+\tableofcontents
+\pagebreak
+
+\section{Introduction}
+
+\end{document}
+""".trimIndent()
+            )
 
             return id.value
         }catch (e: Exception){
@@ -334,7 +395,7 @@ class LatexManager(val connection: Database, val latexConf: LatexConfiguration, 
                 project[LatexProjectsTable.folder] to project[LatexProjectsTable.mainFile]
             }
             val projectDirectory = File(projectInfo.first)
-            val mainFileName = projectInfo.second
+            val mainFileName = File(projectInfo.second).name
             require(mainFileName.isNotBlank()) { "Project $id has no main file selected" }
             require(
                 !mainFileName.contains('/') &&
@@ -403,7 +464,7 @@ class LatexManager(val connection: Database, val latexConf: LatexConfiguration, 
         try {
             val projectPath = transaction(connection){
                 LatexProjectsTable.selectAll().where {
-                    LatexProjectsTable.id eq id
+                    LatexProjectsTable.id eq projectId
                 }.first()[LatexProjectsTable.folder]
             }
 
@@ -429,7 +490,7 @@ class LatexManager(val connection: Database, val latexConf: LatexConfiguration, 
         try {
             val projectPath = transaction(connection){
                 LatexProjectsTable.selectAll().where {
-                    LatexProjectsTable.id eq id
+                    LatexProjectsTable.id eq projectId
                 }.first()[LatexProjectsTable.folder]
             }
 
