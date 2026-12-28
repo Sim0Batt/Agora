@@ -3,6 +3,7 @@ package server
 
 import configuration.ReadXMLConfiguration
 import database.QueryManager
+import io.ktor.http.ContentDisposition
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -631,7 +632,9 @@ fun Application.module() {
             try {
                 val id = call.parameters["id"]
                     ?: return@post call.respond(HttpStatusCode.BadRequest)
-                call.respondFile(latexManager.compileProject(id))
+                val pdf = latexManager.compileProject(id)
+                call.response.header(HttpHeaders.ContentDisposition, ContentDisposition.Attachment.toString())
+                call.respondFile(pdf)
             } catch (e: Exception) {
                 if (e is CancellationException) {
                     currentCoroutineContext().ensureActive()

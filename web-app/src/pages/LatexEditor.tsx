@@ -3,6 +3,7 @@ import { DashBoard } from '../components/Dashboard';
 import { useParams } from 'react-router-dom';
 import { apiClient } from '../api/client';
 import { latexApi } from '../api/latex';
+import { downloadPdfBlob } from '../utils/downloadPdf';
 import LatexEditorPanel from '../components/LatexEditorPanel';
 import { ErrorDialog } from '../components/ErrorDialog';
 import { LatexImagesDialog } from '../components/LatexImagesDialog';
@@ -96,14 +97,7 @@ export default function LatexEditor() {
         setDownloadingPdf(true);
         try {
             const pdfBlob = await latexApi.downloadPdf(Number(id));
-            const fileUrl = URL.createObjectURL(pdfBlob);
-            const anchor = document.createElement('a');
-            anchor.href = fileUrl;
-            anchor.download = `${(noteTitle || `latex-${id}`).replace(/[^a-z0-9-_]+/gi, '_')}.pdf`;
-            document.body.appendChild(anchor);
-            anchor.click();
-            anchor.remove();
-            window.setTimeout(() => URL.revokeObjectURL(fileUrl), 1000);
+            downloadPdfBlob(pdfBlob, noteTitle || `latex-${id}`);
         } catch (err) {
             setDownloadError(err instanceof Error ? err.message : 'Errore durante il download del file.');
         } finally {
